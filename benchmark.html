@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WordPress plugin scan</title>
+<script>
+  try {
+    if (localStorage.getItem('wphook-theme') === 'light') document.documentElement.dataset.theme = 'light';
+  } catch {}
+</script>
+<style>
+  :root {
+    color-scheme: dark;
+    --background: #101622;
+    --text: #e4eaf5;
+    --status: #1c2c48;
+    --surface: #182131;
+    --header: #253652;
+    --header-text: #f5f8ff;
+    --border: #52647e;
+    --divider: #303e53;
+    --focus: #a3c4ff;
+  }
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --background: #f4f6fa;
+    --text: #182338;
+    --status: #e1ebfc;
+    --surface: #fff;
+    --header: #222f47;
+    --header-text: #fff;
+    --border: #8c9ab0;
+    --divider: #e2e7ef;
+    --focus: #2154ae;
+  }
+  * { box-sizing: border-box }
+  body { margin: 0; background: var(--background); color: var(--text); font: 16px system-ui, sans-serif }
+  main { max-width: 68rem; margin: 3rem auto; padding: 0 1rem }
+  header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .75rem }
+  h1 { margin: 0; letter-spacing: -.035em }
+  #status { padding: 1rem; background: var(--status); border-radius: .6rem; line-height: 1.6 }
+  .controls { display: flex; gap: .6rem; flex-wrap: wrap; align-items: center; margin: 1.5rem 0 .75rem }
+  input, button { font: inherit; padding: .5rem .75rem; border: 1px solid var(--border); border-radius: .35rem; background: var(--surface); color: inherit }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px }
+  button:disabled { opacity: .45 }
+  .table { overflow-x: auto; border-radius: .6rem; background: var(--surface) }
+  table { border-collapse: collapse; width: 100%; text-align: left }
+  th, td { padding: .8rem 1rem; border-bottom: 1px solid var(--divider) }
+  th { background: var(--header); color: var(--header-text); white-space: nowrap }
+  td:last-child { white-space: nowrap; font-variant-numeric: tabular-nums }
+</style>
+<main>
+  <header>
+    <h1>WordPress plugin scan</h1>
+    <button id="theme" type="button">Light mode</button>
+  </header>
+  <p id="status" role="status">Waiting for scan resultsâ€¦</p>
+  <div class="controls">
+    <label for="search">Filter by slug</label>
+    <input id="search" type="search">
+    <button id="previous" disabled>Previous</button>
+    <button id="next" disabled>Next</button>
+  </div>
+  <div class="table">
+    <table>
+      <thead><tr><th>Slug</th><th>Latest version</th><th id="active-heading" hidden>Active installations</th><th id="date-heading">Last updated (UTC+7)</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+</main>
+<script>
+  const get = id => document.getElementById(id);
+  const search = get('search');
+  const theme = get('theme');
+  const root = document.documentElement;
+  function syncThemeButton() {
+    theme.textContent = root.dataset.theme === 'dark' ? 'Light mode' : 'Dark mode';
+  }
+  theme.addEventListener('click', () => {
+    root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    try { localStorage.setItem('wphook-theme', root.dataset.theme); } catch {}
+    syncThemeButton();
+  });
+  syncThemeButton();
+  let offset = 0, request = 0;
+  const dateFormat = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'medium', timeStyle: 'short'
+  });
+  function formatDate(value) {
+    if (!value) return 'Pending';
+    const parts = value.match(/^(\d{4}-\d{2}-\d{2}) (\d{1,2}):(\d{2})(am|pm) GMT$/i);
+    if (parts) {
+      const [, day, hour, minute, period] = parts;
+      const utcHour = Number(hour) % 12 + (period.toLowerCase() === 'pm' ? 12 : 0);
+      value = day + 'T' + String(utcHour).padStart(2, '0') + ':' + minute + ':00Z';
+    }
+    const date = new Date(value);
+    return Number.isNaN(date.valueOf()) ? 'Unavailable' : dateFormat.format(date);
+  }
+  async function refresh() {
+    const id = ++request;
+    try {
+      const params = new URLSearchParams({ q: search.value, offset });
+      const response = await fetch('/api/results?' + params);
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const { status: s, plugins, has_more } = await response.json();
+      if (id !== request) return;
+      const summary = [
+        s.state, s.browse, s.polls == null ? "" : s.polls + " feed polls",
+        s.feed_slugs == null ? "" : s.feed_slugs + " feed slugs",
+        s.upstream_cache?.length ? 'Upstream ' + [...new Set(
+          s.upstream_cache.map(item => (item.probe ? 'probe ' : '') + item.status + ' ' + item.node)
+        )].join(', ') : '',
+        s.detail_checks == null ? "" : s.detail_checks + " version checks",
+        s.version_changes == null ? "" : s.version_changes + " version changes", s.pages ? (s.pages_done ?? 0) + '/' + s.pages + ' pages' : '',
+        (s.unique_plugins ?? s.rows_received ?? 0).toLocaleString() +
+          (s.unique_plugins == null ? ' rows' : ' unique plugins'),
+        (s.elapsed_seconds ?? 0) + (s.polls == null ? ' s elapsed' : ' s last feed poll'), s.polls == null ? s.workers + ' workers' : '',
+        s.failed_pages ? s.failed_pages + ' failed pages' : '',
+        s.duplicate_rows ? s.duplicate_rows + ' duplicate rows' : '',
+        s.catalog_shortfall ? s.catalog_shortfall + ' below reported total' : '', s.error
+      ];
+      get('status').textContent = summary.filter(Boolean).join(' \u00b7 ');
+      get('previous').disabled = offset === 0;
+      get('next').disabled = !has_more;
+      const live = s.source != null;
+      get('active-heading').hidden = !live;
+      get('date-heading').textContent = live ? 'Last updated (UTC+7)' : 'Fetched at (UTC+7)';
+      get('rows').replaceChildren(...plugins.map(plugin => {
+        const row = document.createElement('tr');
+        const values = [plugin.slug, plugin.version || 'Pending'];
+        if (live) {
+          values.push(plugin.active_installs == null ? 'Pending' : plugin.active_installs.toLocaleString('en-US'));
+        }
+        values.push(formatDate(live ? plugin.updated_at : plugin.checked_at));
+        for (const value of values) {
+          row.insertCell().textContent = value;
+        }
+        return row;
+      }));
+    } catch (error) {
+      if (id === request) get('status').textContent = 'Could not read results. ' + error.message;
+    }
+  }
+  search.addEventListener('input', () => { offset = 0; refresh(); });
+  get('previous').onclick = () => { offset -= 100; refresh(); };
+  get('next').onclick = () => { offset += 100; refresh(); };
+  refresh();
+  setInterval(refresh, 1000);
+</script>
+</html>
