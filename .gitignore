@@ -11,6 +11,7 @@ venv/
 *.key
 
 benchmark-data/
+/reports/
 *.sqlite*
 *.db
 *.db-*

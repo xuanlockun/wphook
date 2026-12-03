@@ -18,6 +18,7 @@ services:
       MAX_RPS: ${MAX_RPS:-10}
       PAGE_LIMIT: ${PAGE_LIMIT:-0}
       DATA_DIR: /data
+      UPDATE_REPORT_DIR: /reports
     ports:
       - "127.0.0.1:${PORT:-8765}:8765"
     volumes:
@@ -25,5 +26,6 @@ services:
       - ./benchmark.py:/app/benchmark.py:ro
       - ./benchmark.html:/app/benchmark.html:ro
       - benchmark-data:/data
+      - ./reports:/reports
 volumes:
   benchmark-data:

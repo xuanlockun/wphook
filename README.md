@@ -12,10 +12,10 @@ Slug feed polls update the in-memory ordering. SQLite changes only when a plugin
 
 The temporary 24-hour counter starts on the first live launch with this feature. It counts each observed version change with at least 1,000 active installations at the time of the check, after the plugin has a stored version. The window and count persist across restarts in the SQLite volume. The dashboard displays the final count after 24 hours and polling continues.
 
-Once the window ends, read the final count from the volume:
+Compose writes the running count to `reports/update-count-24h.txt` on the host when the live watcher starts. The count stops changing after the 24-hour window.
 
 ```powershell
-docker compose exec -T benchmark cat /data/update-count-24h.txt
+cat reports/update-count-24h.txt
 ```
 
 

@@ -209,10 +209,11 @@ def watch(run_id):
     snapshots = {}
     upstream_cache = {}
     fast_slugs = set()
+    sample_output = Path(os.getenv("UPDATE_REPORT_DIR", DATA)) / "update-count-24h.txt"
+    sample_temporary = sample_output.with_suffix(".tmp")
+    sample_export_at = 0.0
     with (closing(connect()) as conn, ThreadPoolExecutor(max_workers=WORKERS) as pool,
           ThreadPoolExecutor(max_workers=len(feeds)) as feed_pool):
-        sample_ends_at = conn.execute("SELECT ends_at FROM update_sample").fetchone()[0]
-        sample_export_at = datetime.fromisoformat(sample_ends_at).timestamp()
         updated = {slug: update_timestamp(value) for slug, value in
                    conn.execute("SELECT slug, updated_at FROM live_updates") if value}
         while True:
@@ -311,7 +312,7 @@ def watch(run_id):
                             WHERE started_at <= ? AND ? < ends_at
                         """, (checked_at, checked_at))
                         if sample_update.rowcount and sample_export_at is None:
-                            sample_export_at = time.time()
+                            sample_export_at = 0.0
                 if version_changed:
                     STATUS["version_changes"] += 1
                     print(f"{slug}: {previous['version']} -> {version}", flush=True)
@@ -333,16 +334,14 @@ def watch(run_id):
                           unique_plugins=conn.execute(
                               "SELECT count(*) FROM results WHERE run_id=?", (run_id,)
                           ).fetchone()[0])
-            if sample_export_at is not None and time.time() >= sample_export_at:
+            if sample_export_at is not None and now >= sample_export_at:
                 total = conn.execute("SELECT updates FROM update_sample").fetchone()[0]
-                output = DATA / "update-count-24h.txt"
-                temporary = output.with_suffix(".tmp")
                 try:
-                    temporary.write_text(f"{total}\n", encoding="utf-8")
-                    temporary.replace(output)
+                    sample_temporary.write_text(f"{total}\n", encoding="utf-8")
+                    sample_temporary.replace(sample_output)
                 except OSError as exc:
-                    print(f"Could not write {output}: {exc}", flush=True)
-                    sample_export_at = time.time() + 30
+                    print(f"Could not write {sample_output}: {exc}", flush=True)
+                    sample_export_at = time.monotonic() + 30
                 else:
                     sample_export_at = None
             time.sleep(0.1)
