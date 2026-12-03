@@ -8,7 +8,7 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError
@@ -288,6 +288,7 @@ def watch(run_id):
                     previous = conn.execute(
                         "SELECT version FROM results WHERE run_id=? AND slug=?", (run_id, slug)
                     ).fetchone()
+                    version_changed = previous is not None and previous["version"] != version
                     conn.execute("""
                         INSERT INTO results VALUES (?, ?, ?, ?)
                         ON CONFLICT(run_id, slug) DO UPDATE SET
@@ -301,7 +302,13 @@ def watch(run_id):
                         WHERE live_updates.updated_at IS NOT excluded.updated_at
                            OR live_updates.active_installs IS NOT excluded.active_installs
                     """, (slug, updated_at, installs))
-                if previous and previous["version"] != version:
+                    # Temporary 24-hour measurement, committed with the version change.
+                    if version_changed and isinstance(installs, int) and installs >= 1_000:
+                        conn.execute("""
+                            UPDATE update_sample SET updates = updates + 1
+                            WHERE started_at <= ? AND ? < ends_at
+                        """, (checked_at, checked_at))
+                if version_changed:
                     STATUS["version_changes"] += 1
                     print(f"{slug}: {previous['version']} -> {version}", flush=True)
                 if updated_at:
@@ -337,9 +344,13 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 self.send_error(400)
                 return
+            status = STATUS.copy()
             with closing(connect()) as conn:
                 search = query.get("q", [""])[0].lower()
                 if LIVE:
+                    sample = dict(conn.execute("SELECT * FROM update_sample").fetchone())
+                    sample["complete"] = utc_now() >= sample["ends_at"]
+                    status["update_sample"] = sample
                     rows = conn.execute("""
                         SELECT feed.value AS slug, r.version, u.updated_at, u.active_installs
                         FROM json_each(?) AS feed
@@ -354,7 +365,7 @@ class Handler(BaseHTTPRequestHandler):
                         WHERE run_id=? AND instr(slug, ?) > 0
                         ORDER BY checked_at DESC, slug LIMIT 101 OFFSET ?
                     """, (self.server.run_id, search, offset)).fetchall()
-            body = {"status": STATUS.copy(), "plugins": [dict(row) for row in rows[:100]],
+            body = {"status": status, "plugins": [dict(row) for row in rows[:100]],
                     "has_more": len(rows) > 100}
             self.send_body(json.dumps(body).encode(), "application/json")
         else:
@@ -391,6 +402,19 @@ if __name__ == "__main__":
         if LIVE:
             run_id = -1
             conn.execute("INSERT OR IGNORE INTO runs(id) VALUES (?)", (run_id,))
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS update_sample (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    started_at TEXT NOT NULL,
+                    ends_at TEXT NOT NULL,
+                    updates INTEGER NOT NULL DEFAULT 0
+                )
+            """)
+            started_at = utc_now()
+            ends_at = datetime.fromisoformat(started_at) + timedelta(hours=24)
+            conn.execute("""
+                INSERT OR IGNORE INTO update_sample(id, started_at, ends_at) VALUES (1, ?, ?)
+            """, (started_at, ends_at.isoformat(timespec="milliseconds")))
         else:
             run_id = conn.execute("INSERT INTO runs DEFAULT VALUES").lastrowid
     if sys.argv[1:] == ["--scan-only"]:

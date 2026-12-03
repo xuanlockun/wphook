@@ -105,6 +105,7 @@
       if (!response.ok) throw new Error('HTTP ' + response.status);
       const { status: s, plugins, has_more } = await response.json();
       if (id !== request) return;
+      const sample = s.update_sample;
       const summary = [
         s.state, s.browse, s.polls == null ? "" : s.polls + " feed polls",
         s.feed_slugs == null ? "" : s.feed_slugs + " feed slugs",
@@ -113,6 +114,8 @@
         )].join(', ') : '',
         s.detail_checks == null ? "" : s.detail_checks + " version checks",
         s.version_changes == null ? "" : s.version_changes + " version changes", s.pages ? (s.pages_done ?? 0) + '/' + s.pages + ' pages' : '',
+        sample ? '24h (≥1,000 active installs): ' + sample.updates + ' updates (' +
+          (sample.complete ? 'final' : 'ends ' + formatDate(sample.ends_at) + ' UTC+7') + ')' : '',
         (s.unique_plugins ?? s.rows_received ?? 0).toLocaleString() +
           (s.unique_plugins == null ? ' rows' : ' unique plugins'),
         (s.elapsed_seconds ?? 0) + (s.polls == null ? ' s elapsed' : ' s last feed poll'), s.polls == null ? s.workers + ' workers' : '',
