@@ -1,0 +1,10 @@
+services:
+  benchmark:
+    networks:
+      - default
+      - patchstack
+
+networks:
+  patchstack:
+    external: true
+    name: patchstack-net

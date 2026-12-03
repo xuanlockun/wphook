@@ -7,9 +7,6 @@ services:
     mem_limit: 1g
     memswap_limit: 1g
     restart: unless-stopped
-    networks:
-      - default
-      - patchstack
     environment:
       WORKERS: ${WORKERS:-16}
       VERSION_WORKERS: ${VERSION_WORKERS:-4}
@@ -30,8 +27,3 @@ services:
       - benchmark-data:/data
 volumes:
   benchmark-data:
-
-networks:
-  patchstack:
-    external: true
-    name: patchstack-net
